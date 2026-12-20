@@ -134,7 +134,7 @@ pub fn complete_commands(frag: &str) -> Vec<(String, String)> {
 /// does in a few words. A test holds this against the help text, so a command
 /// added to one and not the other fails the build rather than going missing
 /// from completion.
-pub const COMMANDS: [(&str, &str); 17] = [
+pub const COMMANDS: [(&str, &str); 18] = [
     ("help", "show this help"),
     ("clear", "clear the screen and the conversation"),
     ("compact", "summarize the conversation to free context"),
@@ -146,6 +146,7 @@ pub const COMMANDS: [(&str, &str); 17] = [
     ("allow", "tools always allowed here"),
     ("mode", "how much thoth asks before acting"),
     ("plan", "short for /mode plan"),
+    ("focus", "what the session is for: code, re, web, pwn"),
     ("status", "profile, model, api, tokens, cost, uptime"),
     ("init", "analyze the project and write THOTH.md"),
     ("model", "switch model"),

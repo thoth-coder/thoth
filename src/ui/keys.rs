@@ -214,6 +214,7 @@ impl App {
                 self.cursor = 0;
             }
             KeyCode::BackTab => self.set_mode(self.perm_mode.next()),
+            KeyCode::Char('f') if ctrl => self.set_focus(self.focus.next()),
             KeyCode::Char('o') if ctrl => {
                 self.expanded = !self.expanded;
                 self.invalidate_cache();

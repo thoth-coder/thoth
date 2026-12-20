@@ -63,6 +63,7 @@
 | `/allow` | list what is always allowed here, `/allow reset` clears it |
 | `/mode` | show or set how much thoth asks: `manual`, `accept edits`, `auto`, `plan`. `/plan` is short for the last one |
 | `/status` | profile, model, server and api, tokens, cost, uptime |
+| `/focus` | what the session is for: `code`, `re`, `web`, `pwn` (see below) |
 | `/init` | analyze the project and generate THOTH.md |
 | `/model NAME` | switch model, `/models` lists what the server has |
 | `/help`, `/quit` | help and exit |
@@ -103,6 +104,39 @@ asks what to do with the plan: carry it out with edits accepted, carry it
 out asking each time, or keep planning. Choosing one of the first two
 switches the mode and sends the plan back to be carried out, so there is
 nothing to retype.
+
+### Focus
+
+A focus is not a permission. It is a block of rules for a kind of work the
+base prompt was not written for, because a source tree is not the same thing
+as a binary, a process or a host. `ctrl+f` cycles it, `/focus` names one, and
+`--focus re` starts a run in it.
+
+| focus | what it is for |
+|---|---|
+| `both` | the default. Coding, and the rules for taking a binary, a host or a process apart ride along, so a task that turns out to be one does not need a mode switched on first |
+| `re` | reverse engineering a compiled file: hashing a copy first, sections and strings, naming addresses, dropping to a debugger when the static picture stops answering |
+| `web` | a web target: the request and its whole response, one change per request, back up a reflected payload until it executes |
+| `pwn` | binary exploitation: mitigations and the real libc first, offsets measured not estimated, a milestone named |
+| `code` | building software only: security rules left out, for a window too small to carry them |
+
+The security focuses all restate one rule of the base prompt where it is
+wrong for the job: reading bytes through the shell is the work here, so
+`strings`, `xxd` and `objdump` are in, and `read_file` on a binary is out.
+Like a mode, a focus lasts for the session and is never saved.
+
+The default is `both` on purpose, and it costs about 240 tokens: a session
+that never meets a binary pays a paragraph, and one that does is already
+told to say which job it took and to read the artifact as what it is. `re`,
+`web` and `pwn` do not replace it with a shorter prompt; they add the full
+block for that job (about 500-580 tokens each). `code` is the way to spend
+none of it, on an 8k window.
+
+The focus changes the rules, not the tools. For a web target, `web_fetch`
+takes `method`, `headers`, `body`, `raw` and `follow`; a non-2xx comes back as
+the answer with its status and headers rather than as an error, and a
+redirect is not followed unless you say so. Anything it cannot do (a cookie
+jar, a proxy, a redirect chain) goes to `curl` in the shell.
 
 ### When thoth asks you to choose
 

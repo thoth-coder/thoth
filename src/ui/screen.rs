@@ -4,6 +4,7 @@
 //! split costs no visibility.
 
 use super::{App, ChatBlock, Mode, RESULT_PREVIEW_LINES};
+use crate::agent::focus::Focus;
 use crate::ui::input::cwd;
 use crate::ui::render::{
     clip, fmt_elapsed, fmt_k, fmt_usd, home_relative, printable, render_diff_body, render_markdown,
@@ -378,8 +379,14 @@ impl App {
         } else {
             (
                 format!(
-                    "/help  ·  shift+tab {}  ·  ctrl+o {}",
+                    "/help  ·  shift+tab {}{}  ·  ctrl+o {}",
                     self.perm_mode.name(),
+                    match self.focus {
+                        // the default says nothing: it is what a session
+                        // already is, and the row is short
+                        Focus::Both => String::new(),
+                        f => format!("  ·  focus {}", f.name()),
+                    },
                     if self.expanded { "collapse" } else { "expand" }
                 ),
                 false,

@@ -160,9 +160,14 @@ pub fn definitions(with_problems: bool) -> Value {
         }},
         {"type": "function", "function": {
             "name": "web_fetch",
-            "description": "Fetch a URL and return its readable text content (HTML is converted to plain text).",
+            "description": "Fetch a URL and return the status, the response headers and the readable text (html is converted to plain text; `raw` keeps it). A non-2xx is returned, not raised, so a 302 or a 500 can be read. Redirects are not followed unless `follow` says so.",
             "parameters": {"type": "object", "properties": {
-                "url": {"type": "string", "description": "http(s) URL to fetch"}
+                "url": {"type": "string", "description": "http(s) URL to fetch"},
+                "method": {"type": "string", "description": "GET when absent: POST, PUT, PATCH, DELETE, HEAD, OPTIONS"},
+                "headers": {"type": "object", "description": "Request headers, sent as given: {\"Cookie\": \"a=1\", \"Content-Type\": \"application/json\"}"},
+                "body": {"type": "string", "description": "Request body, for a POST/PUT/PATCH"},
+                "raw": {"type": "boolean", "description": "Return the body as it arrived instead of stripping the markup, so an unescaped parameter is visible where it landed"},
+                "follow": {"type": "boolean", "description": "Follow redirects (up to 10). Off by default so the 3xx and its Location are visible"}
             }, "required": ["url"]}
         }},
         {"type": "function", "function": {

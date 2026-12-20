@@ -264,6 +264,18 @@ fn spell_it_out(model: &str) -> bool {
     !FRONTIER.iter().any(|f| m.contains(f))
 }
 
+/// The block for the session's focus, empty for `Focus::Code`. Said at the
+/// end of the base rules, on purpose: the base prompt is written for a source
+/// tree and a couple of its rules are wrong for a binary or a host, so the
+/// correction has to come after the rule it corrects.
+pub fn focus_block(focus: super::focus::Focus) -> String {
+    let block = super::focus::block(focus);
+    if block.is_empty() {
+        return String::new();
+    }
+    format!("\nFocus: {} ({})\n{block}", focus.name(), focus.note())
+}
+
 pub fn system_prompt(window: Option<u32>, max_turns: usize, model: &str) -> String {
     let cwd = std::env::current_dir()
         .map(|p| p.display().to_string())
@@ -468,6 +480,19 @@ same failing call."
     )
 }
 
+/// The same prompt for a session with a focus. The rules go at the very end,
+/// after everything they correct.
+pub fn system_prompt_for(
+    window: Option<u32>,
+    max_turns: usize,
+    model: &str,
+    focus: super::focus::Focus,
+) -> String {
+    let mut p = system_prompt(window, max_turns, model);
+    p.push_str(&focus_block(focus));
+    p
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -615,9 +640,24 @@ mod budget {
              ~{} tokens, dropped when they do not apply",
             situational / 4
         );
+        for f in [
+            crate::agent::focus::Focus::Both,
+            crate::agent::focus::Focus::Re,
+            crate::agent::focus::Focus::Web,
+            crate::agent::focus::Focus::Pwn,
+        ] {
+            let n = super::focus_block(f).chars().count();
+            println!("focus {:>4}: {n} chars ~{} tokens", f.name(), n / 4);
+        }
         println!("\n window   prompt   tools   fixed total   share of the window");
+        // the default focus, because that is what a session actually carries
         for w in [8_192u32, 16_384, 32_768, 200_000] {
-            let prompt = est(&super::system_prompt(Some(w), 40, "qwen3.6:35b"));
+            let prompt = est(&super::system_prompt_for(
+                Some(w),
+                40,
+                "qwen3.6:35b",
+                crate::agent::focus::Focus::default(),
+            ));
             let tools = est(&crate::tools::definitions(crate::editor::connected()).to_string());
             println!(
                 "{w:>7}   {prompt:>6}   {tools:>5}   {:>11}   {:.0}%",

@@ -158,7 +158,8 @@ Environment variables: `THOTH_PROFILE`, `THOTH_BASE_URL`, `THOTH_MODEL`,
 
 CLI flags: `-P/--profile`, `--base-url`, `-m/--model`, `--api-key`,
 `--temperature`, `-p/--prompt` for one-shot mode, `--mode` to start in
-`manual`, `accept-edits`, `auto` or `plan`. See `thoth --help`.
+`manual`, `accept-edits`, `auto` or `plan`, `--focus` to start in `both`
+(the default), `re`, `web`, `pwn` or `code`. See `thoth --help`.
 
 ## Context window notes
 

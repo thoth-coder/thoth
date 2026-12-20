@@ -6,6 +6,27 @@ All notable changes to thoth are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `/focus` (and `--focus`, `ctrl+f`) for work the base prompt was not written
+  for: `re` (reverse engineering), `web` (a web target), `pwn` (binary
+  exploitation). The default is `both`, and it is the feature: coding with the
+  security rules already in, so a task that turns out to be a binary, a host
+  or a process does not need a mode switched on before it starts. `re`, `web`
+  and `pwn` add the full block for that job, `code` spends none of it.
+  Each block goes at the end of the prompt, where it corrects the rules it
+  breaks: "never read a file through the shell" is right for source and wrong
+  for a binary, and a model that read it first never reaches for `strings`.
+  The focus rebuilds the system prompt, so `/compact` does not throw the rules
+  away. The default block is ~240 tokens; the others are 500-580 each.
+- `web_fetch` takes `method`, `headers`, `body`, `raw` and `follow`. A non-2xx
+  now comes back as the answer with its status and headers instead of as an
+  error, a redirect is not followed unless asked, and `raw` returns the bytes
+  as they arrived, because an unescaped parameter is only visible where it
+  landed.
+- Copying goes to the system clipboard first (`clip.exe`, `pbcopy`,
+  `wl-copy`/`xclip`/`xsel`) and only falls back to OSC 52. `/copy` and
+  `ctrl+y` said "copied" in VS Code's terminal while the clipboard stayed
+  empty: OSC 52 was the only route, and xterm.js takes the sequence and
+  answers nothing.
 - thoth asks for a check partway through a long stretch of edits, not only at
   the end. Four files changed with nothing run against any of them and it says
   so, once, naming this project's check. A long task done as one silent run of

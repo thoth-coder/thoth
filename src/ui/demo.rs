@@ -51,6 +51,10 @@ pub const VIEWS: &[View] = &[
         about: "the status line in each of the four permission modes",
     },
     View {
+        name: "focus",
+        about: "the status line in each of the four focuses (both, re, web, pwn, code)",
+    },
+    View {
         name: "narrow",
         about: "the whole thing at 46 columns, where wrapping goes wrong",
     },
@@ -103,6 +107,7 @@ pub fn render(name: &str, width: u16, height: u16) -> anyhow::Result<String> {
         "plan" => plan(width, height),
         "picker" => picker(width, height),
         "modes" => modes(width, height),
+        "focus" => focus(width, height),
         "narrow" => chat(46, height.max(20)),
         "config" => config(width, height),
         "stream" => stream(width, height),
@@ -340,6 +345,19 @@ fn modes(w: u16, h: u16) -> Vec<Frame> {
         working(&mut a);
         a.set_mode(m);
         out.push(shot(&mut a, m.name(), w, h.min(12)));
+    }
+    out
+}
+
+/// The focuses, on the same transcript. What changes on screen is the status
+/// line; what changes underneath is the block of rules sent.
+fn focus(w: u16, h: u16) -> Vec<Frame> {
+    let mut out = Vec::new();
+    for f in [Focus::Both, Focus::Re, Focus::Web, Focus::Pwn, Focus::Code] {
+        let mut a = app();
+        working(&mut a);
+        a.set_focus(f);
+        out.push(shot(&mut a, f.name(), w, h.min(12)));
     }
     out
 }

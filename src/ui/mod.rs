@@ -10,6 +10,7 @@ pub mod render;
 mod screen;
 pub mod theme;
 
+use crate::agent::focus::Focus;
 use crate::agent::{AgentCmd, AgentEvent, Answer, PermMode, PermReply};
 use crate::ui::config::{ConfigAction, ConfigScreen};
 use crate::ui::input::{
@@ -47,6 +48,7 @@ const HELP: &str = "commands:
   /allow         tools always allowed here (/allow reset to clear)
   /mode          how much thoth asks: manual, accept edits, auto, plan
   /plan          short for /mode plan
+  /focus         what the session is for: both (default), re, web, pwn, code
   /status        session info: profile, model, api, tokens, cost, uptime
   /init          analyze the project and generate THOTH.md
   /model NAME    switch model
@@ -66,6 +68,7 @@ keys:
                  otherwise input history
   mouse wheel / pgup / pgdn   scroll transcript
   ctrl+o         expand / collapse long tool outputs
+  ctrl+f         cycle focus: both / re / web / pwn / code
   ctrl+y         copy the last reply to the clipboard
   ctrl+t         hand the mouse to the terminal so you can select and copy
                  text yourself; ctrl+t again gives thoth the wheel back
@@ -203,6 +206,9 @@ struct App {
     /// How much thoth asks before it acts. The agent holds the same value;
     /// this copy is what the status line draws.
     perm_mode: PermMode,
+    /// What the session is for. Drawn next to the mode when it is not plain
+    /// coding, because a focus changes the rules and that is worth seeing.
+    focus: Focus,
     session_start: std::time::Instant,
     turn_start: Option<std::time::Instant>,
     /// When the model last sent anything at all this turn: a token of
@@ -363,6 +369,7 @@ impl App {
     ) -> Self {
         Self {
             perm_mode: PermMode::default(),
+            focus: Focus::default(),
             mouse: true,
             model: session.model,
             base_url: session.base_url,
@@ -758,20 +765,28 @@ impl App {
         }
         let lines = text.lines().count();
         self.blocks.push(match clipboard::copy(&text) {
-            Err(e) => ChatBlock::Error(format!("could not copy: {e}")),
-            Ok(false) => ChatBlock::Info(format!(
-                "copied the first {} characters of {lines} lines: the rest is more than a \
-                 terminal will take at once",
-                clipboard::MAX_COPY_CHARS
+            Err(e) => ChatBlock::Error(format!(
+                "could not copy, and this terminal does not take OSC 52 either: {e}. \
+                 ctrl+t, then select with the mouse"
             )),
-            // it is the terminal that does the copying, and a terminal that
-            // does not answer OSC 52 says nothing about it either way. Better
-            // to name the way out than to claim a copy that may not have
-            // happened
-            Ok(true) => ChatBlock::Info(format!(
-                "copied {lines} line(s). If nothing landed, this terminal does not take OSC 52: \
-                 ctrl+t and select it by hand"
+            Ok((false, how)) => ChatBlock::Info(format!(
+                "copied the first {} characters of {lines} lines to the {}: the rest is more \
+                 than one payload",
+                clipboard::MAX_COPY_CHARS,
+                match how {
+                    clipboard::How::System => "clipboard",
+                    clipboard::How::Terminal => "terminal",
+                }
             )),
+            // the terminal route cannot be confirmed: a terminal that does not
+            // answer OSC 52 says nothing either way, so the way out is named
+            Ok((true, clipboard::How::Terminal)) => ChatBlock::Info(format!(
+                "copied {lines} line(s) through the terminal. If nothing landed, this terminal \
+                 does not take OSC 52: ctrl+t and select it by hand"
+            )),
+            Ok((true, clipboard::How::System)) => {
+                ChatBlock::Info(format!("copied {lines} line(s) to the clipboard"))
+            }
         });
     }
 
@@ -824,6 +839,11 @@ impl App {
     fn set_mode(&mut self, m: PermMode) {
         self.perm_mode = m;
         let _ = self.cmd_tx.send(AgentCmd::SetMode(m));
+    }
+
+    fn set_focus(&mut self, f: Focus) {
+        self.focus = f;
+        let _ = self.cmd_tx.send(AgentCmd::SetFocus(f));
     }
 
     /// Rebuilds the `@path` picker for whatever the cursor sits in now. Called
@@ -958,6 +978,17 @@ impl App {
                 ))),
             },
             "plan" => self.set_mode(PermMode::Plan),
+            "focus" => match Focus::from_name(arg) {
+                Some(f) => self.set_focus(f),
+                None if arg.is_empty() => self.blocks.push(ChatBlock::Info(format!(
+                    "{} focus: {}\n/focus both (default) | re | web | pwn | code",
+                    self.focus.name(),
+                    self.focus.note()
+                ))),
+                None => self.blocks.push(ChatBlock::Info(format!(
+                    "no focus called {arg}. both (the default), re, web, pwn or code"
+                ))),
+            },
             "recap" => {
                 self.set_busy();
                 let _ = self.cmd_tx.send(AgentCmd::Recap);
@@ -1301,6 +1332,29 @@ mod tests {
         assert!(
             matches!(a.blocks.last(), Some(ChatBlock::Info(t)) if t.contains("nothing to copy"))
         );
+    }
+
+    /// A copy has to say which route carried it, because the two are not
+    /// equally trustworthy: the system clipboard reports its own failure, the
+    /// terminal cannot. Saying "copied" with no more than that is how an
+    /// empty clipboard got read as a working one.
+    #[tokio::test]
+    async fn a_copy_names_the_route_it_took() {
+        let mut a = app();
+        a.blocks = vec![ChatBlock::Assistant("Added `/healthz`.".into())];
+        a.copy_out(false);
+        let said = match a.blocks.last() {
+            Some(ChatBlock::Info(t)) => t.clone(),
+            _ => panic!("no copy note after a copy"),
+        };
+        if cfg!(windows) {
+            assert!(said.contains("to the clipboard"), "{said}");
+        } else {
+            assert!(
+                said.contains("clipboard") || said.contains("OSC 52"),
+                "{said}"
+            );
+        }
     }
 
     /// Nine options and the row after them want ten rows. A short terminal

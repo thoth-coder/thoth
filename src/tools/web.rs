@@ -11,10 +11,17 @@ const UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) thoth/0.1";
 const MAX_RESULTS: usize = 8;
 
-fn http() -> Result<reqwest::Client> {
+fn http(follow: bool) -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent(UA)
         .timeout(Duration::from_secs(25))
+        // a web target is read by its redirects, so this is the caller's
+        // choice and the default is to show the 3xx rather than chase it
+        .redirect(if follow {
+            reqwest::redirect::Policy::limited(10)
+        } else {
+            reqwest::redirect::Policy::none()
+        })
         .build()
         .context("failed to build http client")
 }
@@ -153,7 +160,7 @@ fn query_leaks(q: &str) -> Option<&'static str> {
 }
 
 async fn ddg_search(query: &str) -> Result<String> {
-    let resp = http()?
+    let resp = http(true)?
         .post("https://html.duckduckgo.com/html/")
         .form(&[("q", query)])
         .send()
@@ -205,7 +212,28 @@ without it.",
 #[derive(Deserialize)]
 pub struct FetchArgs {
     pub url: String,
+    /// GET when absent.
+    #[serde(default)]
+    pub method: Option<String>,
+    /// Sent exactly as given.
+    #[serde(default)]
+    pub headers: Option<std::collections::BTreeMap<String, String>>,
+    /// Request body, for a POST/PUT/PATCH.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// Return the bytes as they arrived instead of stripping the markup, so
+    /// an unescaped parameter is visible in the html it landed in.
+    #[serde(default)]
+    pub raw: bool,
+    /// Follow redirects. Off by default: which code came back, and where a
+    /// 302 points, is itself the finding on a web target.
+    #[serde(default)]
+    pub follow: bool,
 }
+
+/// An upper bound on what a response may bring back before it is read into
+/// memory. A chunked endless stream is otherwise a hang.
+const MAX_BODY: usize = 8 * 1024 * 1024;
 
 /// `cap` is the caller's budget: cutting here keeps the "(page truncated)"
 /// line, which a blind cut by the caller would take off the end.
@@ -213,38 +241,65 @@ pub async fn fetch(a: FetchArgs, cap: usize) -> Result<String> {
     if !a.url.starts_with("http://") && !a.url.starts_with("https://") {
         bail!("url must start with http:// or https://");
     }
-    let resp = http()?
-        .get(&a.url)
+    let name = a.method.as_deref().unwrap_or("GET").trim().to_uppercase();
+    let method = reqwest::Method::from_bytes(name.as_bytes())
+        .with_context(|| format!("not an http method: {name}"))?;
+    let mut req = http(a.follow)?.request(method.clone(), &a.url);
+    for (k, v) in a.headers.iter().flatten() {
+        req = req.header(k, v);
+    }
+    if let Some(b) = &a.body {
+        req = req.body(b.clone());
+    }
+    let resp = req
         .send()
         .await
         .with_context(|| format!("failed to fetch {}", a.url))?;
     let status = resp.status();
+    let mut head = format!("{name} {}\n-> {status}", a.url);
+    // every header the server sent, because Set-Cookie, a reflected Location
+    // and the security headers are half of what a request is asked for
+    for (k, v) in resp.headers() {
+        head.push_str(&format!("\n{k}: {}", v.to_str().unwrap_or("<non-ascii>")));
+    }
     let content_type = resp
         .headers()
         .get("content-type")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
-    let body = resp.text().await.context("failed to read response body")?;
-    if !status.is_success() {
-        bail!("{} returned {status}", a.url);
+    let bytes = resp.bytes().await.context("failed to read response body")?;
+    if bytes.len() > MAX_BODY {
+        bail!(
+            "{} returned {} bytes, more than the {MAX_BODY} this reads at once. Use the shell \
+             with curl and a byte range instead",
+            a.url,
+            bytes.len()
+        );
     }
+    let body = String::from_utf8_lossy(&bytes).into_owned();
 
-    let text = if content_type.contains("html") || looks_like_html(&body) {
-        html_to_text(&body)
-    } else {
+    // a non-2xx is an answer rather than an error: a 302 to a login page and a
+    // 500 with a stack trace are both worth reading, and saying which arrived
+    // is part of the finding
+    let text = if a.raw || !(content_type.contains("html") || looks_like_html(&body)) {
         body
+    } else {
+        html_to_text(&body)
     };
     let mut text = text.trim().to_string();
-    let room = cap.saturating_sub(40);
+    let room = cap.saturating_sub(head.chars().count() + 80);
     if text.chars().count() > room {
         text = text.chars().take(room).collect();
         text.push_str("\n... (page truncated)");
     }
     if text.is_empty() {
-        text = "(page has no text content)".into();
+        text = "(the response has no body)".into();
     }
-    Ok(untrusted(&format!("the page at {}", a.url), &text))
+    Ok(untrusted(
+        &format!("the response from {}", a.url),
+        &format!("{head}\n\n{text}"),
+    ))
 }
 
 /// Wraps anything that came off the network in a line saying what it is.
@@ -373,6 +428,11 @@ mod tests {
         let out = fetch(
             FetchArgs {
                 url: "https://example.com".into(),
+                method: None,
+                headers: None,
+                body: None,
+                raw: false,
+                follow: true,
             },
             12_000,
         )

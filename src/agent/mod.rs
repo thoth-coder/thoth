@@ -1,9 +1,11 @@
+pub mod focus;
 pub mod history;
 pub mod prompt;
 pub mod session;
 pub mod stack;
 pub mod undo;
 
+use crate::agent::focus::Focus;
 use crate::agent::stack::Stack;
 use crate::client::{Client, Message, StreamEvent, ToolCall, Usage};
 use crate::tools;
@@ -43,6 +45,8 @@ pub enum AgentCmd {
     },
     /// How much to ask before acting, from here on.
     SetMode(PermMode),
+    /// What kind of work this session is for, from here on.
+    SetFocus(Focus),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -216,6 +220,8 @@ pub struct Agent {
     reply_language: Option<&'static str>,
     /// How much to ask before acting. Set from the UI, never persisted.
     perm_mode: PermMode,
+    /// What kind of work the session is for. Also never persisted.
+    focus: Focus,
     /// Whether anything was refused in the request being run, so a final
     /// answer that says it was done can be contradicted.
     denied: usize,
@@ -248,7 +254,7 @@ impl Agent {
     ) -> Self {
         let window = window_of(&client, &cfg);
         let turns = cfg.max_turns;
-        let system = prompt::system_prompt(window, turns, &client.model);
+        let system = prompt::system_prompt_for(window, turns, &client.model, Focus::default());
         Self {
             auto_compact_at: compact_threshold(&client, &cfg),
             client,
@@ -265,6 +271,7 @@ impl Agent {
             rewrites: std::collections::HashMap::new(),
             reply_language: None,
             perm_mode: PermMode::default(),
+            focus: Focus::default(),
             denied: 0,
         }
     }
@@ -283,6 +290,25 @@ impl Agent {
     /// agent runs; after that the UI moves it with `AgentCmd::SetMode`.
     pub fn set_mode(&mut self, m: PermMode) {
         self.perm_mode = m;
+    }
+
+    /// Switch what the session is for, from `/focus`. The system prompt is
+    /// rebuilt because the whole point of a focus is the rules inside it, and
+    /// a rule that only arrives as a note on the next user message is gone
+    /// again after the next compaction.
+    pub fn set_focus(&mut self, f: Focus) {
+        self.focus = f;
+        let window = window_of(&self.client, &self.cfg);
+        let system = prompt::system_prompt_for(window, self.cfg.max_turns, &self.client.model, f);
+        match self.messages.first_mut() {
+            Some(m) if m.role == "system" => m.content = Some(system),
+            _ => self.messages.insert(0, Message::system(system)),
+        }
+        self.send(AgentEvent::Info(format!(
+            "focus {}: {}",
+            f.name(),
+            f.note()
+        )));
     }
 
     /// The model wants the user to decide something before it goes further.
@@ -700,11 +726,13 @@ impl Agent {
                     self.messages.clear();
                     self.forget_call_history();
                     let window = window_of(&self.client, &self.cfg);
-                    self.messages.push(Message::system(prompt::system_prompt(
-                        window,
-                        self.cfg.max_turns,
-                        &self.client.model,
-                    )));
+                    self.messages
+                        .push(Message::system(prompt::system_prompt_for(
+                            window,
+                            self.cfg.max_turns,
+                            &self.client.model,
+                            self.focus,
+                        )));
                     crate::agent::session::clear();
                     self.send(AgentEvent::Info("conversation context cleared".into()));
                 }
@@ -738,6 +766,7 @@ impl Agent {
 
                     self.send(AgentEvent::Info(format!("{} mode: {}", m.name(), m.note())));
                 }
+                AgentCmd::SetFocus(f) => self.set_focus(f),
                 AgentCmd::Compact => self.compact().await,
                 AgentCmd::Recap => match tools::memory::load_recap() {
                     Some(recap) => {

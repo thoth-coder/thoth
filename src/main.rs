@@ -82,6 +82,15 @@ async fn main() -> Result<()> {
             }
         }
     }
+    if let Some(f) = &args.focus {
+        match agent::focus::Focus::from_name(f) {
+            Some(f) => agent.set_focus(f),
+            None => {
+                eprintln!("thoth: no focus called {f}. both, re, web, pwn or code");
+                std::process::exit(2);
+            }
+        }
+    }
     if args.resume {
         agent.resume_session();
     }

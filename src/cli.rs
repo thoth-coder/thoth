@@ -43,6 +43,12 @@ pub struct Args {
     /// Lasts for this run only; shift+tab changes it in the TUI
     #[arg(long, value_name = "MODE")]
     pub mode: Option<String>,
+    /// What the session is for: both (the default: coding, with the rules for
+    /// binaries, hosts and processes), re, web, pwn, code. Changes the rules
+    /// thoth is given, not the tools. Lasts for this run only; ctrl+f changes
+    /// it in the TUI
+    #[arg(long, value_name = "FOCUS")]
+    pub focus: Option<String>,
     /// Print a screen of the interface with made-up contents and exit, for
     /// working on the UI without waiting for a model to reach that state.
     /// Bare `--view` lists what there is. Debug builds only

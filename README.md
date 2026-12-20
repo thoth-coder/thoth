@@ -29,6 +29,12 @@ action is shown on screen and destructive ones wait for your approval.
   compaction, per-project memory and session recaps keep long tasks running
   on 16-32k tokens.
 - **No account needed.** Web search goes through DuckDuckGo, with no key.
+- **Coding and hacking.** On by default: the rules for taking a binary apart
+  (`strings`, `objdump`, gdb), for a web target (every step repeatable, a
+  payload backed up to execution) and for exploitation (mitigations first,
+  offsets measured) are in the prompt, so a task that turns out to be one of
+  those does not need a mode switched on first. `/focus re|web|pwn` sharpens
+  it, `code` drops it.
 
 ## Install
 
