@@ -100,9 +100,9 @@ const BOTH: &str = "\
 source is the ordinary job, but \"what does this binary do\" is reverse engineering, \"this url\" \
 is a web target, and \"get a shell on it\" is exploitation. `/focus re|web|pwn` sharpens the rules \
 when it is one of those; the rest of this holds either way.
-- Take the artifact as it is: a compiled file is read as bytes (the shell, `strings`, `xxd`), a \
-host as a request (web_fetch, `curl`), a process as a run (gdb, a breakpoint). Reading source for \
-one of those is the wrong turn, and it is the one that looks productive.
+- Take the artifact as it is: a compiled file is bytes (file_info, strings, hexdump), a host is a 
+request (http_request), a process is a run (gdb, a breakpoint). Reading source for one of those is 
+the wrong turn, and it is the one that looks productive.
 - Say which parts are inferred and which are observed. A guess stated as a finding costs the user \
 more than one stated as a guess.
 - A finding is a repeatable step, not a single lucky run: say the command, the offset or the \
@@ -113,9 +113,10 @@ request, so the user can do it again without you.
 /// Rules that hold for every security focus and correct the base prompt
 /// where it was written for a source tree.
 const COMMON: &str = "\
-- The shell is the right tool for the artifact here. `strings`, `xxd`, `objdump`, `gdb`, `curl` \
-are how bytes and a host are read, so the \"do not read files through the shell\" rule is about \
-source files only. `read_file` on a binary is useless after its first null byte.
+- The artifact here is not source, and the base prompt's \"do not read files through the shell\" rule \
+is about source files only. A binary is bytes: `read_file` stops at the first null byte, so use \
+file_info, strings and hexdump, and the shell (`objdump`, `gdb`) past them. A host is a request: \
+http_request, and `curl` when a cookie file or a proxy is needed.
 - The project's build or typecheck does not prove a payload works. Running the thing is the check.
 - Say which parts are inferred and which are observed. A guess stated as a finding costs the user \
 more than one stated as a guess.
@@ -127,12 +128,9 @@ Ask with ask_user only when a scan would leave the machine and nothing says wher
 const RE: &str = "This is reverse engineering: the subject is a compiled file, and the source is \
 absent or is not the truth.
 
-- Keep the original and work on a copy, and record its sha256 first: `sha256sum target` (Windows: \
-`Get-FileHash target`). Every result after that is tied to one exact build, and \"it behaved \
-differently\" becomes a question with an answer.
-- Get its shape before its code: `file`, headers and sections (`readelf -a`, `objdump -h`, \
-`llvm-readobj`), imports and exports, then `strings -n 6`. A packed or odd-looking section table \
-explains a lot of confusing disassembly.
+- Start with file_info: it hashes the file, so every later run is tied to one exact build, and it 
+names the format, the sections and the mitigation flags before you have committed to a tool. Then 
+strings with `contains` rather than dumping the whole table, and hexdump for a range.
 - Name addresses, not lines: `0x4012a0 + 0x14`. A decompiler listing has no line numbers, and the \
 next tool will not reproduce them.
 - When the static picture stops answering, go to the runtime: `strace`/`ltrace`, a gdb breakpoint \
@@ -153,10 +151,10 @@ result can be repeated.
 - Read the response, not just its body: status, `Location`, `Set-Cookie`, the security headers, and \
 the body of a 3xx, 4xx or 5xx page too. A 302 to a login page and a 500 are different findings, \
 and an error page is often where the stack trace is.
-- Use web_fetch with `method`, `headers` and `body` for anything beyond a GET, and `raw` when the \
-markup itself is the thing (an unescaped parameter shows up in the html before it shows up in the \
-text). Reach for `curl` in the shell when you need a cookie jar, a proxy or a redirect chain \
-`-L`.
+- Use http_request, not web_fetch, as soon as a session is involved: it keeps a cookie jar per 
+host, so log in once and the later requests to that host are authenticated. `save_cookies: false` 
+takes one request out of the jar. Reach for `curl` in the shell when you need a proxy. A `raw` 
+response is how an unescaped parameter is seen in the html it landed in.
 - Say which parameter you are aiming at and where it goes: query string, body, header or path. \
 They are parsed by different code and often protected differently.
 - Change one thing per request. Two payloads at once and an echo of the first one reads as a \
@@ -242,12 +240,14 @@ mod tests {
         assert!(block(Focus::Code).is_empty(), "code adds nothing");
 
         let re = block(Focus::Re);
-        assert!(re.contains("sha256"), "{re}");
+        assert!(re.contains("file_info"), "{re}");
+        assert!(re.contains("hexdump"), "{re}");
         assert!(re.contains("strings"), "{re}");
         assert!(re.contains("0x4012a0"), "{re}");
 
         let web = block(Focus::Web);
-        assert!(web.contains("Set-Cookie"), "{web}");
+        assert!(web.contains("http_request"), "{web}");
+        assert!(web.contains("save_cookies"), "{web}");
         assert!(web.contains("`raw`"), "{web}");
         assert!(web.contains("URL-encode"), "{web}");
 

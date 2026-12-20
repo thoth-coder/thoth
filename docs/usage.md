@@ -132,11 +132,13 @@ told to say which job it took and to read the artifact as what it is. `re`,
 block for that job (about 500-580 tokens each). `code` is the way to spend
 none of it, on an 8k window.
 
-The focus changes the rules, not the tools. For a web target, `web_fetch`
-takes `method`, `headers`, `body`, `raw` and `follow`; a non-2xx comes back as
-the answer with its status and headers rather than as an error, and a
-redirect is not followed unless you say so. Anything it cannot do (a cookie
-jar, a proxy, a redirect chain) goes to `curl` in the shell.
+The focus changes the rules, not the tools. For a web target, `http_request`
+keeps a cookie jar per host (`save_cookies: false` keeps one request out of
+it), and a non-2xx comes back as the answer with its status and headers
+rather than as an error. For a binary, `file_info` hashes it and names the
+format, sections and mitigations, `strings` reports offsets and filters, and
+`hexdump` reads a range. Anything these cannot do (a proxy, a debugger) goes
+to the shell.
 
 ### When thoth asks you to choose
 

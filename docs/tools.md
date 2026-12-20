@@ -13,6 +13,10 @@
 | `ask_user` | put a question with two to nine options to the user and wait for the answer, which may be an option or something they wrote themselves | the answer is the permission |
 | `web_search` | web search through DuckDuckGo, no API key needed | auto |
 | `web_fetch` | fetch a URL: `method`, `headers`, `body`, `raw` and `follow` included. A non-2xx comes back with its status and headers; a redirect is not followed unless asked | asks per host |
+| `http_request` | the same request with a cookie jar kept per host, so a login is done once; `save_cookies: false` keeps one request out of it | asks per host |
+| `file_info` | sha256, format, arch, entry, sections and mitigation flags of a compiled file | auto inside the project |
+| `strings` | printable runs with file offsets, `contains` to filter | auto inside the project |
+| `hexdump` | hex and ascii of a byte range, offset and length | auto inside the project |
 | `remember` | save a durable fact to project memory | asks first |
 | `write_file` | create a new file, or add a section to one with `append` | asks first |
 | `edit_file` | exact string replacement in a file | asks first |

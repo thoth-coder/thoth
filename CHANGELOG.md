@@ -16,7 +16,18 @@ All notable changes to thoth are documented here. The format follows
   breaks: "never read a file through the shell" is right for source and wrong
   for a binary, and a model that read it first never reaches for `strings`.
   The focus rebuilds the system prompt, so `/compact` does not throw the rules
-  away. The default block is ~240 tokens; the others are 500-580 each.
+  away. The default block is ~240 tokens; the others are 500-620 each.
+- Three tools for a compiled file, so a binary never needs `strings` to be
+  installed or its output piped through a filter: `file_info` (sha256, format,
+  arch, entry, sections, mitigation flags, packed warning), `strings` (runs
+  with file offsets, `contains` to filter) and `hexdump` (a byte range as hex
+  and ascii). ELF, PE and Mach-O headers are read directly; the test builds a
+  real ELF header byte by byte rather than describing one.
+- `http_request`, `web_fetch` with a cookie jar kept per host. Log in once and
+  the later requests are authenticated; `save_cookies: false` keeps a single
+  request out of the jar. Cookies come from `Set-Cookie`, an empty value
+  expires one, and the jar is per host so a redirect target does not receive
+  them.
 - `web_fetch` takes `method`, `headers`, `body`, `raw` and `follow`. A non-2xx
   now comes back as the answer with its status and headers instead of as an
   error, a redirect is not followed unless asked, and `raw` returns the bytes

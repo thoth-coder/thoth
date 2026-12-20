@@ -5,6 +5,8 @@
 use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 const UA: &str =
@@ -229,22 +231,104 @@ pub struct FetchArgs {
     /// 302 points, is itself the finding on a web target.
     #[serde(default)]
     pub follow: bool,
+    /// Keep this response's Set-Cookie and send it next time. Only the
+    /// `request` entry point uses the jar.
+    #[serde(default = "yes")]
+    pub save_cookies: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// An upper bound on what a response may bring back before it is read into
 /// memory. A chunked endless stream is otherwise a hang.
 const MAX_BODY: usize = 8 * 1024 * 1024;
 
+/// Cookies the run has been given, by host. Process-wide rather than per
+/// session: a thoth process is one session, and a jar that outlives `/clear`
+/// is what makes "log in, then test the page behind it" one conversation.
+/// Values only — a name and a value is all the request side needs.
+fn jar() -> &'static Mutex<BTreeMap<String, BTreeMap<String, String>>> {
+    static JAR: OnceLock<Mutex<BTreeMap<String, BTreeMap<String, String>>>> = OnceLock::new();
+    JAR.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Host and path of a url, as the pair a cookie is keyed by.
+fn split_url(url: &str) -> (String, String) {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let (host, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    (host.to_ascii_lowercase(), path.to_string())
+}
+
+/// `name=value` out of a Set-Cookie line, minus the attributes.
+fn cookie_pair(line: &str) -> Option<(String, String)> {
+    let first = line.split(';').next()?.trim();
+    let (name, value) = first.split_once('=')?;
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some((name.to_string(), value.trim().to_string()))
+}
+
+/// The cookie header for a host, or None when the jar holds nothing for it.
+fn cookie_header(host: &str) -> Option<String> {
+    let j = jar().lock().ok()?;
+    let c = j.get(host)?;
+    if c.is_empty() {
+        return None;
+    }
+    Some(
+        c.iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("; "),
+    )
+}
+
+fn store_cookies(host: &str, lines: &[String]) {
+    let Ok(mut j) = jar().lock() else { return };
+    let slot = j.entry(host.to_string()).or_default();
+    for line in lines {
+        if let Some((k, v)) = cookie_pair(line) {
+            if v.is_empty() {
+                slot.remove(&k);
+            } else {
+                slot.insert(k, v);
+            }
+        }
+    }
+}
+
 /// `cap` is the caller's budget: cutting here keeps the "(page truncated)"
 /// line, which a blind cut by the caller would take off the end.
 pub async fn fetch(a: FetchArgs, cap: usize) -> Result<String> {
+    send(a, cap, false).await
+}
+
+/// The same request with a cookie jar: what a login-then-test needs and a
+/// plain page read does not.
+pub async fn request(a: FetchArgs, cap: usize) -> Result<String> {
+    send(a, cap, true).await
+}
+
+async fn send(a: FetchArgs, cap: usize, with_jar: bool) -> Result<String> {
     if !a.url.starts_with("http://") && !a.url.starts_with("https://") {
         bail!("url must start with http:// or https://");
     }
     let name = a.method.as_deref().unwrap_or("GET").trim().to_uppercase();
     let method = reqwest::Method::from_bytes(name.as_bytes())
         .with_context(|| format!("not an http method: {name}"))?;
+    let (host, _) = split_url(&a.url);
     let mut req = http(a.follow)?.request(method.clone(), &a.url);
+    // the jar first, so a header the model set itself can still override one
+    if with_jar && let Some(c) = cookie_header(&host) {
+        req = req.header("cookie", c);
+    }
     for (k, v) in a.headers.iter().flatten() {
         req = req.header(k, v);
     }
@@ -261,6 +345,28 @@ pub async fn fetch(a: FetchArgs, cap: usize) -> Result<String> {
     // and the security headers are half of what a request is asked for
     for (k, v) in resp.headers() {
         head.push_str(&format!("\n{k}: {}", v.to_str().unwrap_or("<non-ascii>")));
+    }
+    // kept before the body is read, and said, so a session is visible in the
+    // transcript rather than happening off to the side
+    if with_jar && a.save_cookies {
+        let sent: Vec<String> = resp
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok().map(str::to_string))
+            .collect();
+        if !sent.is_empty() {
+            store_cookies(&host, &sent);
+            let names: Vec<String> = sent
+                .iter()
+                .filter_map(|l| cookie_pair(l))
+                .map(|(k, _)| k)
+                .collect();
+            head.push_str(&format!(
+                "\n[jar: stored {} for {host}. Sent on later http_request calls to it]",
+                names.join(", ")
+            ));
+        }
     }
     let content_type = resp
         .headers()
@@ -413,6 +519,51 @@ fn percent_decode(s: &str) -> String {
 mod tests {
     use super::*;
 
+    /// A cookie is stored per host from `Set-Cookie`, sent back for it on the
+    /// same host only, and dropped when the server expires it with an empty
+    /// value. All of it off the network, because the failure is in the header
+    /// parsing and not in the connection.
+    #[test]
+    fn cookies_stay_on_their_host_and_can_be_expired() {
+        store_cookies(
+            "example.test",
+            &[
+                "sid=abc123; Path=/; HttpOnly".to_string(),
+                "theme=dark; Path=/".to_string(),
+            ],
+        );
+        assert_eq!(
+            cookie_header("example.test").as_deref(),
+            Some("sid=abc123; theme=dark")
+        );
+        // another host does not get them
+        assert_eq!(cookie_header("other.test"), None);
+
+        // an empty value is how a server expires one
+        store_cookies("example.test", &["theme=; Path=/; Max-Age=0".to_string()]);
+        assert_eq!(cookie_header("example.test").as_deref(), Some("sid=abc123"));
+
+        // and a line with no `=` at all is ignored rather than stored empty
+        store_cookies("example.test", &["nonsense".to_string()]);
+        assert_eq!(cookie_header("example.test").as_deref(), Some("sid=abc123"));
+    }
+
+    #[test]
+    fn a_url_is_split_into_the_host_a_cookie_is_keyed_by() {
+        assert_eq!(
+            split_url("https://Example.TEST:8443/a/b?c=1"),
+            ("example.test:8443".to_string(), "/a/b?c=1".to_string())
+        );
+        assert_eq!(
+            split_url("http://box/"),
+            ("box".to_string(), "/".to_string())
+        );
+        assert_eq!(
+            split_url("http://box"),
+            ("box".to_string(), "/".to_string())
+        );
+    }
+
     // network tests — run explicitly with: cargo test -- --ignored
     #[tokio::test]
     #[ignore]
@@ -433,6 +584,7 @@ mod tests {
                 body: None,
                 raw: false,
                 follow: true,
+                save_cookies: true,
             },
             12_000,
         )

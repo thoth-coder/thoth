@@ -1,3 +1,4 @@
+pub mod binary;
 pub mod fs;
 pub mod memory;
 pub mod search;
@@ -170,8 +171,55 @@ pub fn definitions(with_problems: bool) -> Value {
                 "follow": {"type": "boolean", "description": "Follow redirects (up to 10). Off by default so the 3xx and its Location are visible"}
             }, "required": ["url"]}
         }},
-        {"type": "function", "function": {
-            "name": "shell",
+        {
+            "type": "function", "function": {
+                "name": "file_info",
+                "description": "Identify a compiled file: sha256, size, format (ELF/PE/Mach-O), word size, endianness, entry point, sections and the mitigation flags a loader would read. The right first call on a binary, where read_file stops at the first null byte.",
+                "parameters": {"type": "object", "properties": {
+                    "path": {"type": "string", "description": "File path, relative to the working directory or absolute"}
+                }, "required": ["path"]}
+            }
+        },
+        {
+            "type": "function", "function": {
+                "name": "strings",
+                "description": "Printable runs of 4+ bytes with their file offsets. Offsets are what a debugger wants. Filter with `contains` rather than dumping everything into the context.",
+                "parameters": {"type": "object", "properties": {
+                    "path": {"type": "string"},
+                    "min_len": {"type": "integer", "description": "Shortest run to report (default 4)"},
+                    "contains": {"type": "string", "description": "Only runs containing this text, case-insensitive"}
+                }, "required": ["path"]}
+            }
+        },
+        {
+            "type": "function", "function": {
+                "name": "hexdump",
+                "description": "Hex and ascii of a byte range: offset hex ascii. Default 512 bytes from offset 0, at most 8192. offset is decimal or 0x-prefixed.",
+                "parameters": {"type": "object", "properties": {
+                    "path": {"type": "string"},
+                    "offset": {"type": "string", "description": "Byte offset, decimal or 0x-prefixed"},
+                    "length": {"type": "integer", "description": "Bytes to show (default 512, max 8192)"}
+                }, "required": ["path"]}
+            }
+        },
+        {
+            "type": "function", "function": {
+                "name": "http_request",
+                "description": "A full HTTP request: any method, headers, body, and a cookie jar kept per run for that host. Returns status, every response header and the body (raw when asked). Use this rather than web_fetch once a session, a header or a non-GET is involved; a non-2xx comes back with its status, not as an error.",
+                "parameters": {"type": "object", "properties": {
+                    "url": {"type": "string", "description": "http(s) URL"},
+                    "method": {"type": "string", "description": "GET when absent"},
+                    "headers": {"type": "object", "description": "Request headers, sent as given"},
+                    "body": {"type": "string"},
+                    "raw": {"type": "boolean", "description": "Return the body unstripped, as it arrived"},
+                    "follow": {"type": "boolean", "description": "Follow redirects, up to 10. Off by default"},
+                    "save_cookies": {"type": "boolean", "description": "Keep Set-Cookie from this response and send it on later requests to the same host (default true)"}
+                }, "required": ["url"]}
+            }
+        },
+        {
+            "type": "function", "function": {
+                "name": "shell",
             "description": shell_description(),
             "parameters": {"type": "object", "properties": {
                 "command": {"type": "string"},
@@ -216,11 +264,11 @@ pub fn changes_files(name: &str) -> bool {
 pub fn needs_permission(name: &str, args: &Value) -> bool {
     match name {
         "write_file" | "edit_file" | "multi_edit" | "move_file" | "delete_file" | "shell"
-        | "remember" | "web_fetch" => true,
+        | "remember" | "web_fetch" | "http_request" => true,
         // reading inside the project is free; reaching outside it is not,
         // and neither is a file whose whole purpose is to hold secrets, even
         // when it sits in the middle of the project
-        "read_file" => {
+        "read_file" | "file_info" | "strings" | "hexdump" => {
             let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
             !fs::inside_project(p) || holds_credentials(p)
         }
@@ -278,8 +326,12 @@ pub fn permission_key(name: &str, args: &Value) -> String {
     let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("");
     match name {
         "shell" => format!("shell:{}", program_of(get("command"))),
-        "web_fetch" => format!("web_fetch:{}", host_of(get("url"))),
-        "read_file" | "write_file" | "edit_file" | "multi_edit" => {
+        "web_fetch" | "http_request" if name == "web_fetch" => {
+            format!("web_fetch:{}", host_of(get("url")))
+        }
+        "http_request" => format!("http_request:{}", host_of(get("url"))),
+        "read_file" | "write_file" | "edit_file" | "multi_edit" | "file_info" | "strings"
+        | "hexdump" => {
             let path = get("path");
             if fs::inside_project(path) {
                 name.to_string()
@@ -311,7 +363,9 @@ pub fn permission_scope(key: &str) -> String {
     }
     match key.split_once(':') {
         Some(("shell", prog)) => format!("`{prog}` commands"),
-        Some(("web_fetch", host)) => format!("fetching from {host}"),
+        Some(("web_fetch", host)) | Some(("http_request", host)) => {
+            format!("fetching from {host}")
+        }
         _ => format!("the {key} tool"),
     }
 }
@@ -474,6 +528,10 @@ pub async fn execute(
         "remember" => memory::remember(args_of(name, args)?)?,
         "web_search" => web::search(args_of(name, args)?).await?,
         "web_fetch" => web::fetch(args_of(name, args)?, cap).await?,
+        "http_request" => web::request(args_of(name, args)?, cap).await?,
+        "file_info" => binary::info(args_of(name, args)?)?,
+        "strings" => binary::strings(args_of(name, args)?, cap)?,
+        "hexdump" => binary::hexdump(args_of(name, args)?)?,
         "shell" => shell::run(args_of(name, args)?, cancel).await?,
         _ => bail!("unknown tool: {name}"),
     };
